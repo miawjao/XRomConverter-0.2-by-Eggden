@@ -4769,95 +4769,88 @@ internal class Program
 						}
 						num11++;
 					}
-					objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mdata_obj_db.bin"));
+							objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mdata_obj_db.bin"));
 					textureDatabase2.Save(Path.Combine(args[2], "rom", "objset", "mdata_tex_db.bin"));
-                    if (!args.Contains("--target-items", StringComparer.OrdinalIgnoreCase) &&
-                        !args.Contains("--target-id", StringComparer.OrdinalIgnoreCase) &&
-                        !args.Contains("--target-cos-id", StringComparer.OrdinalIgnoreCase))
-                    {
-                        HeadAccessoryMigrator.Write(args[2]);
-                        if (sourceModuleIds.Values.Contains((short)0) && File.Exists(Path.Combine(args[2], "rom", "objset", "mikitm001_x.farc")))
-                            DefaultMikuHeadphones.Write(args[2]);
-                        HeadAdornmentTransfer.Write(args[2]);
-                        HeadSlotAccessoryOwnership.Write(args[2]);
-                    }
+                    // HeadAccessoryMigrator.Write(args[2]);
+                    // if (sourceModuleIds.Values.Contains((short)0) && File.Exists(Path.Combine(args[2], "rom", "objset", "mikitm001_x.farc")))
+                    //     DefaultMikuHeadphones.Write(args[2]);
+                    // HeadAdornmentTransfer.Write(args[2]);
+                    // HeadSlotAccessoryOwnership.Write(args[2]);
 					if (!skipMotion)
 					{
-					for (int num19 = 0; num19 < 10; num19++)
-					{
-						CharacterType characterType = (CharacterType)num19;
-						if (moduleFilterIndex >= 0 && !modules.Any(x => x.Character == characterType))
-							continue;
-						string charName = characterType.ToString();
-						Skeleton mmCharSkel = boneData.Skeletons.First((Skeleton x) => x.Name == charName);
-						Skeleton xCharSkel = boneData2.Skeletons.First((Skeleton x) => x.Name == charName);
-						MotionSetInfo motionSetInfo = mmMotionData!.GetMotionSetInfo(charName);
-						MotionSet motionSet = BinaryFile.Load<FarcArchive>(Path.Combine(args[1], "rom", "rob", "mot_" + charName + ".farc")).Open("mot_" + charName + ".bin", delegate(Stream source14)
+						for (int num19 = 0; num19 < 10; num19++)
 						{
-							MotionSet motionSet2 = new MotionSet();
-							motionSet2.Load(source14, mmCharSkel, mmMotionData!);
-							return motionSet2;
-						});
-						string fileName3 = "mot_" + charName.ToLower() + ".farc";
-						using Stream source13 = contentSource2.OpenRequired(fileName3);
-						using FarcArchive farcArchive7 = BinaryFile.Load<FarcArchive>(source13);
-						foreach (string fileName4 in farcArchive7.FileNames)
-						{
-							if (!fileName4.EndsWith(".mot"))
-							{
+							CharacterType characterType = (CharacterType)num19;
+							if (moduleFilterIndex >= 0 && !modules.Any(x => x.Character == characterType))
 								continue;
-							}
-							Motion motion = farcArchive7.Open(fileName4, delegate(Stream source14)
+							string charName = characterType.ToString();
+							Skeleton mmCharSkel = boneData.Skeletons.First((Skeleton x) => x.Name == charName);
+							Skeleton xCharSkel = boneData2.Skeletons.First((Skeleton x) => x.Name == charName);
+							MotionSetInfo motionSetInfo = mmMotionData!.GetMotionSetInfo(charName);
+							MotionSet motionSet = BinaryFile.Load<FarcArchive>(Path.Combine(args[1], "rom", "rob", "mot_" + charName + ".farc")).Open("mot_" + charName + ".bin", delegate(Stream source14)
 							{
-								Motion motion2 = new Motion();
-								motion2.Load(source14, xCharSkel);
-								return motion2;
+								MotionSet motionSet2 = new MotionSet();
+								motionSet2.Load(source14, mmCharSkel, mmMotionData!);
+								return motionSet2;
 							});
-							for (int num20 = 0; num20 < motionSet.Motions.Count; num20++)
+							string fileName3 = "mot_" + charName.ToLower() + ".farc";
+							using Stream source13 = contentSource2.OpenRequired(fileName3);
+							using FarcArchive farcArchive7 = BinaryFile.Load<FarcArchive>(source13);
+							foreach (string fileName4 in farcArchive7.FileNames)
 							{
-								if (ClosedEyeRestorer.Matches(motionSetInfo.Motions[num20].Name, motion.Name))
+								if (!fileName4.EndsWith(".mot"))
 								{
-									motionSet.Motions[num20] = motion;
+									continue;
+								}
+								Motion motion = farcArchive7.Open(fileName4, delegate(Stream source14)
+								{
+									Motion motion2 = new Motion();
+									motion2.Load(source14, xCharSkel);
+									return motion2;
+								});
+								for (int num20 = 0; num20 < motionSet.Motions.Count; num20++)
+								{
+									if (ClosedEyeRestorer.Matches(motionSetInfo.Motions[num20].Name, motion.Name))
+									{
+										motionSet.Motions[num20] = motion;
+									}
 								}
 							}
+							using FarcArchive farcArchive8 = new FarcArchive();
+							MemoryStream memoryStream6 = new MemoryStream();
+							motionSet.Save(memoryStream6, mmCharSkel, mmMotionData!, leaveOpen: true);
+							farcArchive8.Add("mot_" + charName + ".bin", memoryStream6, leaveOpen: false);
+							farcArchive8.Save(Path.Combine(args[2], "rom", "rob", "mot_" + charName + ".farc"));
 						}
-						using FarcArchive farcArchive8 = new FarcArchive();
-						MemoryStream memoryStream6 = new MemoryStream();
-						motionSet.Save(memoryStream6, mmCharSkel, mmMotionData!, leaveOpen: true);
-						farcArchive8.Add("mot_" + charName + ".bin", memoryStream6, leaveOpen: false);
-						farcArchive8.Save(Path.Combine(args[2], "rom", "rob", "mot_" + charName + ".farc"));
-					}
 					}
 					if (osageSetting.Objects.Count > 0)
 					{
-					ParameterTreeWriter osageSettingWriter = new ParameterTreeWriter();
-					osageSettingWriter.Write("cat", osageSetting.Categories, delegate(OsageSettingCategory x)
-					{
-						osageSettingWriter.Write("name", x.Name);
-						osageSettingWriter.Write("osg", x.Osg, delegate(OsageSettingParameter o)
+						ParameterTreeWriter osageSettingWriter = new ParameterTreeWriter();
+						osageSettingWriter.Write("cat", osageSetting.Categories, delegate(OsageSettingCategory x)
 						{
-							osageSettingWriter.Write("exf", o.EXF);
-							osageSettingWriter.Write("parts", o.Parts.ToString());
-							osageSettingWriter.Write("root", o.Root);
+							osageSettingWriter.Write("name", x.Name);
+							osageSettingWriter.Write("osg", x.Osg, delegate(OsageSettingParameter o)
+							{
+								osageSettingWriter.Write("exf", o.EXF);
+								osageSettingWriter.Write("parts", o.Parts.ToString());
+								osageSettingWriter.Write("root", o.Root);
+							});
 						});
-					});
-					osageSettingWriter.Write("obj", osageSetting.Objects, delegate(OsageSettingObject x)
-					{
-						osageSettingWriter.Write("cat", x.Category);
-						osageSettingWriter.Write("name", x.Name.ToUpper());
-					});
-					osageSettingWriter.Save(Path.Combine(args[2], "rom", "skin_param", "mdata_osage_setting.txt"));
+						osageSettingWriter.Write("obj", osageSetting.Objects, delegate(OsageSettingObject x)
+						{
+							osageSettingWriter.Write("cat", x.Category);
+							osageSettingWriter.Write("name", x.Name.ToUpper());
+						});
+						osageSettingWriter.Save(Path.Combine(args[2], "rom", "skin_param", "mdata_osage_setting.txt"));
 					}
 					// CorrectedSkinParamCatalog is deliberately excluded from this prototype.
 				}
 				streamWriter2.Close();
-                HairRootCompensation.Write(args[2]);
-                OsageCategoryPropagation.Write(args[2]);
-                OsageModuleCoverage.Write(args[2]);
-                Console.WriteLine($"[COMPLETE] Conversion completed successfully. Output: {Path.GetFullPath(args[2])}");
+				// HairRootCompensation.Write(args[2]);
+				// OsageCategoryPropagation.Write(args[2]);
+				// OsageModuleCoverage.Write(args[2]);
+				Console.WriteLine($"[COMPLETE] Conversion completed successfully. Output: {Path.GetFullPath(args[2])}");
 			}
 		}
 	}
 }
-
-
