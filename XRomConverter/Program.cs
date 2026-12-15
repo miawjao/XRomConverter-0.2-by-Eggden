@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -157,6 +157,132 @@ internal class Program
 		source.Save(stream, leaveOpen: true);
 		stream.Position = 0;
 		return BinaryFile.Load<OsageSkinParameterSet>(stream).Parameters.Single();
+	}
+
+	// ------------------------------------------------------------------------------------------
+	// PS4 (Project DIVA X) -> Arcade Future Tone material texture slot remap.
+	//
+	// In Arcade Future Tone the material slot index IS the texture unit read by the shaders
+	// (see MaterialTexture.PreferredIndices): 0 = Color, 1 = Color L1 / toon curve (hair_default reads
+	// texture[1]), 2 = Normal, 3 = Specular, 4 = Transparency / Color L2, 5 = Reflection / Environment.
+	// Project DIVA X PS4 materials use another order:
+	//   slot 0 Color | 1 Normal (RGBA8) | 2 PBR parameter map (RGBA8, R=~0.5 G=~0.17 B=0) |
+	//   3 mask map (type "Height", RGB = 0, alpha = mask) | 4 toon curve (type "Translucency", 256x8) | 5 cube
+	// Copied 1:1, Future Tone samples the normal map as if it were the toon curve (the magenta / red / blue
+	// tint, identical hair and cloth, reddish face) and can read the PBR parameter map as normal / specular.
+	// This puts every texture where Future Tone expects it and removes the PBR parameter map, which has no
+	// Future Tone equivalent.
+	// ------------------------------------------------------------------------------------------
+
+	// The curve is stored in the "Color" type so it behaves like a native Future Tone Color L1 texture.
+	private const bool Ps4CurveUsesColorType = true;
+	// Set to true only if the game does not bind slot 1 for hair/cloth unless the Color L1 flag is present.
+	private const bool Ps4AddColorL1Flag = false;
+
+	private static MikuMikuLibrary.Materials.MaterialTexture CloneMaterialTexture(MikuMikuLibrary.Materials.MaterialTexture source)
+	{
+		return new MikuMikuLibrary.Materials.MaterialTexture
+		{
+			SamplerFlags = source.SamplerFlags,
+			TextureId = source.TextureId,
+			TextureFlags = source.TextureFlags,
+			ExtraShaderName = source.ExtraShaderName,
+			Weight = source.Weight,
+			TextureCoordinateMatrix = source.TextureCoordinateMatrix
+		};
+	}
+
+	private static void RemapPs4MaterialTextures(Material material)
+	{
+		MikuMikuLibrary.Materials.MaterialTexture[] slots = material.MaterialTextures;
+		MikuMikuLibrary.Materials.MaterialTexture? color = null;
+		MikuMikuLibrary.Materials.MaterialTexture? normal = null;
+		MikuMikuLibrary.Materials.MaterialTexture? mask = null;
+		MikuMikuLibrary.Materials.MaterialTexture? curve = null;
+		List<MikuMikuLibrary.Materials.MaterialTexture> others = new List<MikuMikuLibrary.Materials.MaterialTexture>();
+		for (int i = 0; i < slots.Length; i++)
+		{
+			if (slots[i] == null || slots[i].TextureId == 0xFFFFFFFFu || slots[i].Type == MikuMikuLibrary.Materials.MaterialTextureType.None)
+			{
+				continue;
+			}
+			// Work on a copy: the source texture objects are shared with the PS4 material, which can be converted again
+			// (the duplicated ITM000 head object reuses the same source materials).
+			MikuMikuLibrary.Materials.MaterialTexture slot = CloneMaterialTexture(slots[i]);
+			switch (slot.Type)
+			{
+				case MikuMikuLibrary.Materials.MaterialTextureType.Color when color == null:
+					color = slot;
+					break;
+				case MikuMikuLibrary.Materials.MaterialTextureType.Normal when normal == null:
+					normal = slot;
+					break;
+				case MikuMikuLibrary.Materials.MaterialTextureType.Height when mask == null:
+					mask = slot;
+					break;
+				case MikuMikuLibrary.Materials.MaterialTextureType.Translucency when curve == null:
+					curve = slot;
+					break;
+				case MikuMikuLibrary.Materials.MaterialTextureType.Specular:
+					// PS4 PBR parameter map: not representable in Future Tone, dropped on purpose.
+					break;
+				default:
+					others.Add(slot);
+					break;
+			}
+		}
+		// Only the PS4 layout has a Translucency (toon curve) texture. Anything else is left untouched.
+		if (curve == null)
+		{
+			return;
+		}
+		MikuMikuLibrary.Materials.MaterialTexture[] remapped = new MikuMikuLibrary.Materials.MaterialTexture[slots.Length];
+		for (int i = 0; i < remapped.Length; i++)
+		{
+			remapped[i] = new MikuMikuLibrary.Materials.MaterialTexture();
+		}
+		if (color != null)
+		{
+			remapped[0] = color;
+		}
+		if (Ps4CurveUsesColorType)
+		{
+			curve.Type = MikuMikuLibrary.Materials.MaterialTextureType.Color;
+		}
+		remapped[1] = curve;
+		if (normal != null)
+		{
+			remapped[2] = normal;
+		}
+		if (mask != null)
+		{
+			mask.Type = MikuMikuLibrary.Materials.MaterialTextureType.Specular;
+			remapped[3] = mask;
+		}
+		foreach (MikuMikuLibrary.Materials.MaterialTexture other in others)
+		{
+			int target = -1;
+			foreach (int candidate in new[] { 5, 4, 6, 7 })
+			{
+				if (candidate < remapped.Length && remapped[candidate].TextureId == 0xFFFFFFFFu)
+				{
+					target = candidate;
+					break;
+				}
+			}
+			if (target >= 0)
+			{
+				remapped[target] = other;
+			}
+		}
+		for (int i = 0; i < slots.Length; i++)
+		{
+			slots[i] = remapped[i];
+		}
+		if (Ps4AddColorL1Flag)
+		{
+			material.Flags |= MikuMikuLibrary.Materials.MaterialFlags.ColorL1;
+		}
 	}
 
 	private static void RemoveUnsupportedExtraCharacterContent(List<ModuleInfo> modules, List<List<Item>> characterItems, List<List<Costume>> characterCostumes)
@@ -590,6 +716,14 @@ internal class Program
 				}
 				HashSet<uint> referencedObjectSetIds = list4.SelectMany((List<Item> x) => x).Concat(list3).SelectMany((Item x) => x.ObjectSets)
 					.ToHashSet();
+				// Filtrar apenas itens vinculados aos costumes dos modulos ativos para nao estourar o limite de obj_db do AFT
+				for (int cIdx = 0; cIdx < 10; cIdx++)
+				{
+					var activeCos = modules.Where(m => (int)m.Character == cIdx).Select(m => m.CosID).ToHashSet();
+					characterCostumes[cIdx] = characterCostumes[cIdx].Where(c => activeCos.Contains(c.CostumeID)).ToList();
+					var activeItems = characterCostumes[cIdx].SelectMany(c => c.Parts).Where(p => p.ItemNumber != 0).Select(p => p.ItemNumber).ToHashSet();
+					list4[cIdx] = list4[cIdx].Where(it => activeItems.Contains(it.ItemNumber)).ToList();
+				}
 				// Original Project DIVA X module/costume/item identities are kept as-is
 				// (same classic convention as Arcade Future Tone: mikitm601 stays mikitm601).
 				List<string> list5 = readOnlyList.SelectMany((ContentSource x) => x.EnumerateObjectSetFiles()).Distinct<string>(StringComparer.OrdinalIgnoreCase).ToList();
@@ -4420,6 +4554,8 @@ internal class Program
 					};
 					foreach (string objsetName in list11)
 					{
+						try
+					   {
 						Console.WriteLine("[OBJECT_CONVERSION] --> " + objsetName);
 						string fileName2 = objsetName.ToLower() + ".farc";
 						ContentSource source11;
@@ -4551,21 +4687,20 @@ internal class Program
 								material2.Ambient = material.Ambient;
 								material2.Emission = material.Emission;
 								material2.Shininess = material.Shininess;
-								// MFMK shader standard: SKIN stays SKIN, EYE/GLASS are preserved, everything else
-								// (clothes, accessories, hair) becomes HAIR so the AFT toon_curve is applied.
 								string sourceShader = material.ShaderName ?? "";
-								if (sourceShader == "SKIN")
-								{
-									material2.ShaderName = "SKIN";
-								}
-								else if (sourceShader == "EYE" || sourceShader == "GLASS")
-								{
-									material2.ShaderName = sourceShader;
-								}
-								else
-								{
-									material2.ShaderName = "HAIR";
-								}
+								string matName = (material.Name ?? "").ToLowerInvariant();
+								string objNameLower = (object2.Name ?? "").ToLowerInvariant();
+								bool isEyeOrGlass = sourceShader == "EYE" || sourceShader == "GLASS" || matName.Contains("eye") || matName.Contains("hitomi") || matName.Contains("glass") || matName.Contains("lens") || matName.Contains("megane");
+								bool isGloveCloth = matName.Contains("glove") || matName.Contains("tebukuro") || matName.Contains("mitt") || matName.Contains("cuff");
+								bool isHairMesh = objNameLower.Contains("_atam_") || objNameLower.Contains("_hair_") || matName.Contains("hair") || matName.Contains("kami") || matName.Contains("atam");
+								bool isFaceMesh = objNameLower.Contains("_kao_") || matName.Contains("kao") || matName.Contains("face") || matName.Contains("mayu") || matName.Contains("matsuge") || matName.Contains("kuchi");
+								bool isBodyPart = !isGloveCloth && (objNameLower.Contains("_te_") || objNameLower.EndsWith("_te") || matName.Contains("skin") || matName.Contains("hada") || matName.Contains("body") || matName.Contains("hand") || matName.Contains("arm") || matName.Contains("leg") || matName.Contains("foot") || matName.Contains("neck") || matName.Contains("mune") || matName.Contains("ude") || matName.Contains("asi") || matName.Contains("ashi") || matName.Contains("kubi") || matName.Contains("hara") || matName.Contains("koshi") || matName.Contains("momo") || matName.Contains("sune") || matName.Contains("yubi") || matName == "te");
+								float specIntensity = material.Specular.X + material.Specular.Y + material.Specular.Z;
+								bool isGlossyOrReflective = material.Shininess >= 30f || specIntensity >= 1.2f || matName.Contains("metal") || matName.Contains("enamel") || matName.Contains("vinyl") || matName.Contains("leather") || matName.Contains("gloss") || matName.Contains("gem") || matName.Contains("jewel");
+								if (isFaceMesh) material2.ShaderName = "HAIR";
+								else if (isGloveCloth) material2.ShaderName = "CLOTH";
+								else if (isHairMesh || isBodyPart || isGlossyOrReflective) material2.ShaderName = "HAIR";
+								else material2.ShaderName = "CLOTH";
 								for (int num17 = 0; num17 < 7; num17++)
 								{
 									if (material.MaterialTextures[num17].TextureId != 212676728 && material.MaterialTextures[num17].TextureId != 1509989155)
@@ -4575,11 +4710,11 @@ internal class Program
 										{
 											material2.MaterialTextures[num17].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[num17].TextureId).Name).Id;
 										}
-										catch
-										{
-										}
+										catch { }
 									}
 								}
+								// Re-slot the PS4 textures into the layout Future Tone shaders read (see RemapPs4MaterialTextures).
+								RemapPs4MaterialTextures(material2);
 								object2.Materials[num15] = material2;
 							}
 							if (object2.Skin == null)
@@ -4752,25 +4887,22 @@ internal class Program
 						}
 						objectSet.Format = BinaryFormat.DT;
 						textureSet.Format = BinaryFormat.DT;
-						using (FarcArchive farcArchive6 = new FarcArchive())
-						{
-							if (objsetName.EndsWith("ITM000"))
-							{
-								farcArchive6.Add(objsetName.ToLower() + "_obj.bin", objectSet);
-								farcArchive6.Add(objsetName.ToLower() + "_tex.bin", textureSet);
-								farcArchive6.Save(Path.Combine(args[2], "rom", "objset", objsetName.ToLower() + ".farc"));
-							}
-							else
-							{
-								farcArchive6.Add(objsetName.ToLower() + "_obj.bin", objectSet);
-								farcArchive6.Add(objsetName.ToLower() + "_tex.bin", textureSet);
-								farcArchive6.Save(Path.Combine(args[2], "rom", "objset", objsetName.ToLower() + ".farc"));
-							}
-						}
-						num11++;
-					}
-							objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mdata_obj_db.bin"));
-					textureDatabase2.Save(Path.Combine(args[2], "rom", "objset", "mdata_tex_db.bin"));
+            using (FarcArchive farcArchive6 = new FarcArchive())
+            {
+                farcArchive6.Add(objsetName.ToLower() + "_obj.bin", objectSet);
+                farcArchive6.Add(objsetName.ToLower() + "_tex.bin", textureSet);
+                farcArchive6.Save(Path.Combine(args[2], "rom", "objset", objsetName.ToLower() + ".farc"));
+            }
+            num11++;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[SKIP_OBJECT] {objsetName}: {ex.Message}");
+        }
+    }
+    objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mdata_obj_db.bin"));
+    textureDatabase2.Save(Path.Combine(args[2], "rom", "objset", "mdata_tex_db.bin"));
+
                     // HeadAccessoryMigrator.Write(args[2]);
                     // if (sourceModuleIds.Values.Contains((short)0) && File.Exists(Path.Combine(args[2], "rom", "objset", "mikitm001_x.farc")))
                     //     DefaultMikuHeadphones.Write(args[2]);
