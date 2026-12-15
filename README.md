@@ -1,4 +1,4 @@
-# XPS4RomConverter to PDAFT
+# XPS4Rom Converter to PDAFT
 
 ## Building
 
