@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -107,6 +107,23 @@ internal class Program
 		[246] = "Sakine Meiko Swimwear",
 		[247] = "Kasane Teto Swimwear"
 	};
+
+	private static bool IsNoneArgument(string? value)
+	{
+		return string.IsNullOrWhiteSpace(value) || value.Equals("none", StringComparison.OrdinalIgnoreCase);
+	}
+
+	// Returns the loose Arcade Future Tone file (e.g. rom/objset/obj_db.bin) or null if the
+	// AFT root was not supplied ("none") or the file does not exist.
+	private static string? FindAftFile(string? aftRoot, params string[] relativeParts)
+	{
+		if (IsNoneArgument(aftRoot))
+		{
+			return null;
+		}
+		string path = Path.Combine(new[] { aftRoot! }.Concat(relativeParts).ToArray());
+		return File.Exists(path) ? path : null;
+	}
 
 	private static List<Item> MergeRepeatedItems(IEnumerable<Item> items, string context)
 	{
@@ -385,6 +402,11 @@ internal class Program
 			Environment.ExitCode = ModuleAnalysisCommand.Run(args);
 			return;
 		}
+		// AFT root is optional: "XRomConverter.exe <X Rom> <Output>" == "<X Rom> none <Output>".
+		if (args.Length == 2 || (args.Length >= 3 && args[2].StartsWith("-", StringComparison.Ordinal) && !args[1].StartsWith("-", StringComparison.Ordinal) && args[1] != "none"))
+		{
+			args = new[] { args[0], "none" }.Concat(args.Skip(1)).ToArray();
+		}
 		if (!CliOptions.TryParse(args, out CliOptions options, out string error))
 		{
 			Console.WriteLine(error);
@@ -419,30 +441,6 @@ internal class Program
 		{
 			Directory.CreateDirectory(Path.Combine(args[2], Path.Combine("rom", "skin_param")));
 		}
-		if (!Path.Exists(Path.Combine(args[2], "rom_ps4")))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], "rom_ps4"));
-		}
-		if (!Path.Exists(Path.Combine(args[2], Path.Combine("rom_ps4", "rom"))))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], Path.Combine("rom_ps4", "rom")));
-		}
-		if (!Path.Exists(Path.Combine(args[2], "rom_ps4_dlc")))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], "rom_ps4_dlc"));
-		}
-		if (!Path.Exists(Path.Combine(args[2], Path.Combine("rom_ps4_dlc", "rom"))))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], Path.Combine("rom_ps4_dlc", "rom")));
-		}
-		if (!Path.Exists(Path.Combine(args[2], "rom_switch")))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], "rom_switch"));
-		}
-		if (!Path.Exists(Path.Combine(args[2], Path.Combine("rom_switch", "rom"))))
-		{
-			Directory.CreateDirectory(Path.Combine(args[2], Path.Combine("rom_switch", "rom")));
-		}
 		if (!args.Contains("--module-id"))
 		using (FarcArchive farcArchive = new FarcArchive())
 		{
@@ -454,16 +452,8 @@ internal class Program
 				farcArchive.Add(characterType.ToString().ToLower() + "itm_tbl.txt", memoryStream, leaveOpen: true);
 			}
 			new MemoryStream();
-			farcArchive.Save(Path.Combine(args[2], "rom_ps4", "rom", "chritm_prop.farc"));
-			File.Copy(Path.Combine(args[2], "rom_ps4", "rom", "chritm_prop.farc"), Path.Combine(args[2], "rom_ps4_dlc", "rom", "mdata_chritm_prop.farc"), overwrite: true);
-			File.Copy(Path.Combine(args[2], "rom_ps4", "rom", "chritm_prop.farc"), Path.Combine(args[2], "rom_switch", "rom", "chritm_prop.farc"), overwrite: true);
+			farcArchive.Save(Path.Combine(args[2], "rom", "mdata_chritm_prop.farc"));
 		}
-		StreamWriter streamWriter = File.CreateText(Path.Combine(args[2], "config.toml"));
-		streamWriter.WriteLine("enabled = true");
-		streamWriter.WriteLine("include = [\".\"]");
-		streamWriter.WriteLine("name = \"Project DIVA X Rob Conversion\"");
-		streamWriter.WriteLine("author = \"XRomConverter by thatrandomlurker; parameters borrowed from MFMK by skyth\"");
-		streamWriter.Close();
 		ContentSource contentSource = null;
 		List<ContentSource> list = new List<ContentSource>();
 		try
@@ -507,11 +497,6 @@ internal class Program
 				{
 					ADCT firstRead = item6.FirstRead;
 					Console.WriteLine($"[CONTENT] {item6.Id}: {firstRead.AddonContentPackage.Description.Trim()} (package {firstRead.AddonContentPackage.PackageID}), {firstRead.AddonContentContainers.Count} container(s)");
-				}
-				if (activeContainers.Any((ACCT x) => x.Paths.Any((ACCTPath y) => y.FileName.EndsWith("emcs"))))
-				{
-					Console.WriteLine("XHD is currently unsupported, Please select a valid Project Diva X rom folder with unpacked data.");
-					return;
 				}
 				Dictionary<uint, string> objsetHashNameMap = new Dictionary<uint, string>();
 				Dictionary<uint, string> objectHashNameMap = new Dictionary<uint, string>();
@@ -605,38 +590,8 @@ internal class Program
 				}
 				HashSet<uint> referencedObjectSetIds = list4.SelectMany((List<Item> x) => x).Concat(list3).SelectMany((Item x) => x.ObjectSets)
 					.ToHashSet();
-                // Hair selections use item identities independently of module/COS identities.
-                // Plan aliases while source module IDs and costume IDs are still intact.
-                if (!args.Contains("--target-items", StringComparer.OrdinalIgnoreCase) &&
-                    !args.Contains("--target-id", StringComparer.OrdinalIgnoreCase) &&
-                    !args.Contains("--target-cos-id", StringComparer.OrdinalIgnoreCase))
-                    HairIdentityRemapper.Apply(modules, list4, characterCostumes);
-                // Apply all final identities simultaneously: native IDs may overlap source IDs.
-                if (!args.Contains("--target-id", StringComparer.OrdinalIgnoreCase) && !args.Contains("--target-cos-id", StringComparer.OrdinalIgnoreCase))
-                {
-                    using var idMap = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Resources", "modules", "x-original-id-map.json")));
-                    var bindings = idMap.RootElement.EnumerateArray().ToDictionary(x => x.GetProperty("sourceModule").GetInt16(), x => (Id: x.GetProperty("module").GetInt16(), Cos: x.GetProperty("cos").GetInt16()));
-                    var assignments = modules.Select(m => (Module: m, Source: m.ModuleID, SourceCos: m.CosID,
-                        Target: bindings.GetValueOrDefault(m.ModuleID, (Id: m.ModuleID, Cos: m.CosID)))).ToArray();
-                    if (assignments.Select(x => x.Target.Id).Distinct().Count() != assignments.Length)
-                        throw new InvalidDataException("Final module identities collide.");
-                    var costumeMaps = assignments.GroupBy(x => (int)x.Module.Character).ToDictionary(g => g.Key,
-                        g => g.GroupBy(x => x.SourceCos).ToDictionary(c => c.Key, c => c.Select(x => x.Target.Cos).Distinct().Single()));
-                    foreach (var group in costumeMaps)
-                    {
-                        var changes = characterCostumes[group.Key].Where(c => group.Value.ContainsKey(c.CostumeID)).Select(c => (Costume: c, Target: group.Value.GetValueOrDefault(c.CostumeID, c.CostumeID))).ToArray();
-                        if (changes.Select(x => x.Target).Distinct().Count() != changes.Length)
-                            throw new InvalidDataException("Final costume identities collide.");
-                        foreach (var change in changes) change.Costume.CostumeID = change.Target;
-                        characterCostumes[group.Key] = changes.Select(x => x.Costume).ToList();
-                    }
-                    sourceModuleIds.Clear();
-                    foreach (var a in assignments)
-                    {
-                        a.Module.ModuleID = a.Target.Id; a.Module.CosID = a.Target.Cos;
-                        sourceModuleIds[a.Target.Id] = a.Source;
-                    }
-                }
+				// Original Project DIVA X module/costume/item identities are kept as-is
+				// (same classic convention as Arcade Future Tone: mikitm601 stays mikitm601).
 				List<string> list5 = readOnlyList.SelectMany((ContentSource x) => x.EnumerateObjectSetFiles()).Distinct<string>(StringComparer.OrdinalIgnoreCase).ToList();
 				if (!readOnlyList.Contains(contentSource2))
 				{
@@ -781,14 +736,30 @@ internal class Program
 					}
 					return;
 				}
-				CpkArchive archive2 = BinaryFile.Load<CpkArchive>(Path.Combine(args[1], "diva_main.cpk"));
-				BoneData boneData = archive2.Open<BoneData>("rom/bone_data.bin");
-				ObjectDatabase objectDatabase2 = archive2.Open<ObjectDatabase>("rom_steam/rom/objset/obj_db.bin");
-				archive2.Open<TextureDatabase>("rom_steam/rom/objset/tex_db.bin");
-				MotionDatabase mmMotionData = archive2.Open<FarcArchive>("rom_ps4/rom/rob/mot_db.farc").Open<MotionDatabase>("mot_db.bin");
-				SpriteDatabase spriteDatabase = archive2.Open<SpriteDatabase>("rom_steam/rom/2d/spr_db.bin");
+				// Arcade Future Tone root (loose files). Pass "none" (or omit the argument) to use empty databases.
+				string? aftBoneDataPath = FindAftFile(args[1], "rom", "bone_data.bin");
+				string? aftObjDbPath = FindAftFile(args[1], "rom", "objset", "obj_db.bin");
+				string? aftTexDbPath = FindAftFile(args[1], "rom", "objset", "tex_db.bin");
+				string? aftMotDbPath = FindAftFile(args[1], "rom", "rob", "mot_db.farc");
+				string? aftSprDbPath = FindAftFile(args[1], "rom", "2d", "spr_db.bin");
+				// Motion/bone_data conversion is OFF by default (--no-motion is the default); opt in with --motion.
+				bool skipMotion = args.Contains("--no-motion", StringComparer.OrdinalIgnoreCase) || !args.Contains("--motion", StringComparer.OrdinalIgnoreCase);
 				using Stream source8 = contentSource2.OpenRequired("bone_data.bon");
 				BoneData boneData2 = BinaryFile.Load<BoneData>(source8);
+				BoneData boneData = (aftBoneDataPath != null) ? BinaryFile.Load<BoneData>(aftBoneDataPath) : boneData2;
+				ObjectDatabase objectDatabase2 = (aftObjDbPath != null) ? BinaryFile.Load<ObjectDatabase>(aftObjDbPath) : new ObjectDatabase();
+				TextureDatabase aftTextureDatabase = (aftTexDbPath != null) ? BinaryFile.Load<TextureDatabase>(aftTexDbPath) : new TextureDatabase();
+				SpriteDatabase spriteDatabase = (aftSprDbPath != null) ? BinaryFile.Load<SpriteDatabase>(aftSprDbPath) : new SpriteDatabase();
+				MotionDatabase? mmMotionData = null;
+				if (!skipMotion)
+				{
+					if (aftBoneDataPath == null || aftMotDbPath == null)
+					{
+						throw new InvalidDataException("--motion requires the Arcade Future Tone root with rom/bone_data.bin and rom/rob/mot_db.farc.");
+					}
+					FarcArchive aftMotDbFarc = BinaryFile.Load<FarcArchive>(aftMotDbPath);
+					mmMotionData = aftMotDbFarc.Open<MotionDatabase>("mot_db.bin");
+				}
 				Dictionary<int, string> dictionary = new Dictionary<int, string>
 				{
 					{ 0, "MIKU" },
@@ -4005,7 +3976,7 @@ internal class Program
 					num2++;
 				}
 				if (!args.Contains("-i"))
-					spriteDatabase2.Save(Path.Combine(args[2], "rom", "2d", "mod_spr_db.bin"));
+					spriteDatabase2.Save(Path.Combine(args[2], "rom", "2d", "mdata_spr_db.bin"));
 				parameterTreeWriter.Write("data_list.length", modules.Count);
 				using (FarcArchive farcArchive3 = new FarcArchive())
 				{
@@ -4059,7 +4030,7 @@ internal class Program
 					MemoryStream memoryStream4 = new MemoryStream();
 					parameterTreeWriter2.Flush(memoryStream4);
 					farcArchive4.Add("gm_customize_item_id.bin", memoryStream4, leaveOpen: false);
-					farcArchive4.Save(Path.Combine(args[2], "rom", "mod_gm_customize_item_tbl.farc"));
+					farcArchive4.Save(Path.Combine(args[2], "rom", "mdata_gm_customize_item_tbl.farc"));
 				}
 				List<string> list11 = new List<string>();
 				using (FarcArchive farcArchive5 = new FarcArchive())
@@ -4118,7 +4089,7 @@ internal class Program
 									{
 										if (!value6.Contains("ITM000") && value6 != "NULL")
 										{
-											chritmTbl.Write("uid", value6 + "_X");
+											chritmTbl.Write("uid", value6);
 										}
 										else
 										{
@@ -4184,7 +4155,7 @@ internal class Program
 									}
 									if (!value2.Contains("ITM000"))
 									{
-										chritmTbl.Write($"{num8}", value2 + "_X");
+										chritmTbl.Write($"{num8}", value2);
 									}
 									else
 									{
@@ -4226,7 +4197,7 @@ internal class Program
 									{
 										if (!value6.Contains("ITM000") && value6 != "NULL")
 										{
-											chritmTbl.Write("uid", value6 + "_X");
+											chritmTbl.Write("uid", value6);
 										}
 										else
 										{
@@ -4292,7 +4263,7 @@ internal class Program
 									}
 									if (!value4.Contains("ITM000"))
 									{
-										chritmTbl.Write($"{value3}", value4 + "_X");
+										chritmTbl.Write($"{value3}", value4);
 									}
 									else
 									{
@@ -4323,9 +4294,9 @@ internal class Program
 						else
 							memoryStream5.Dispose();
 					}
-					farcArchive5.Save(Path.Combine(args[2], "rom", "mod_chritm_prop.farc"));
+					farcArchive5.Save(Path.Combine(args[2], "rom", "mdata_chritm_prop.farc"));
 				}
-				if (!args.Contains("--no-motion"))
+				if (!skipMotion)
 				{
 				foreach (Skeleton skeleton5 in boneData2.Skeletons)
 				{
@@ -4505,11 +4476,11 @@ internal class Program
 						if (objsetName.EndsWith("ITM000"))
 						{
 							ObjectSetInfo objectSetInfo2 = objectDatabase2.GetObjectSetInfo(objsetName);
-							objectSetInfo.Id = ((objectSetInfo2.Id == 0) ? num11 : objectSetInfo2.Id);
+							objectSetInfo.Id = ((objectSetInfo2 == null || objectSetInfo2.Id == 0) ? num11 : objectSetInfo2.Id);
 						}
 						else
 						{
-							objectSetInfo.Name = objsetName + "_X";
+							objectSetInfo.Name = objsetName;
 							objectSetInfo.Id = num11;
 						}
 						if (objsetName.EndsWith("ITM000"))
@@ -4520,9 +4491,9 @@ internal class Program
 						}
 						else
 						{
-							objectSetInfo.ArchiveFileName = objsetName.ToLower() + "_x.farc";
-							objectSetInfo.FileName = objsetName.ToLower() + "_x_obj.bin";
-							objectSetInfo.TextureFileName = objsetName.ToLower() + "_x_tex.bin";
+							objectSetInfo.ArchiveFileName = objsetName.ToLower() + ".farc";
+							objectSetInfo.FileName = objsetName.ToLower() + "_obj.bin";
+							objectSetInfo.TextureFileName = objsetName.ToLower() + "_tex.bin";
 						}
 						uint num14 = 0u;
 						foreach (MikuMikuLibrary.Objects.Object object2 in objectSet.Objects)
@@ -4544,11 +4515,10 @@ internal class Program
 							if (objsetName.EndsWith("ITM000"))
 							{
 								ObjectInfo objectInfo = objectDatabase2.GetObjectInfo(object2.Name);
-								object2.Id = ((objectInfo.Id == 0) ? num14 : objectInfo.Id);
+								object2.Id = ((objectInfo == null || objectInfo.Id == 0) ? num14 : objectInfo.Id);
 							}
 							else
 							{
-								object2.Name += "_x";
 								object2.Id = num14;
 							}
 							foreach (Mesh mesh2 in object2.Meshes)
@@ -4581,70 +4551,34 @@ internal class Program
 								material2.Ambient = material.Ambient;
 								material2.Emission = material.Emission;
 								material2.Shininess = material.Shininess;
-								if (material.ShaderName == "SKIN" || material.ShaderName == "HAIR")
+								// MFMK shader standard: SKIN stays SKIN, EYE/GLASS are preserved, everything else
+								// (clothes, accessories, hair) becomes HAIR so the AFT toon_curve is applied.
+								string sourceShader = material.ShaderName ?? "";
+								if (sourceShader == "SKIN")
 								{
-									if (material.MaterialTextures[0].TextureId != 212676728 && material.MaterialTextures[0].TextureId != 1509989155)
-									{
-										material2.MaterialTextures[0] = material.MaterialTextures[0];
-										try
-										{
-											material2.MaterialTextures[0].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[0].TextureId).Name).Id;
-										}
-										catch
-										{
-										}
-									}
-									if (material.MaterialTextures[1].TextureId != 212676728 && material.MaterialTextures[1].TextureId != 1509989155)
-									{
-										material2.MaterialTextures[1] = material.MaterialTextures[4];
-										try
-										{
-											material2.MaterialTextures[1].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[1].TextureId).Name).Id;
-										}
-										catch
-										{
-										}
-									}
-									if (material.MaterialTextures[3].TextureId != 212676728 && material.MaterialTextures[3].TextureId != 1509989155)
-									{
-										material2.MaterialTextures[3] = material.MaterialTextures[3];
-										try
-										{
-											material2.MaterialTextures[3].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[3].TextureId).Name).Id;
-										}
-										catch
-										{
-										}
-									}
-									material2.ShaderName = "ITEM";
-									ushort num16 = 32768;
-									if (!args.Contains("-s"))
-									{
-										num16 += 8192;
-									}
-									if (material.ShaderName == "HAIR")
-									{
-										num16 += 16384;
-									}
-									material2.Ambient = new Vector4(material2.Ambient.X, material2.Ambient.Y, material2.Ambient.Z, (int)num16);
+									material2.ShaderName = "SKIN";
+								}
+								else if (sourceShader == "EYE" || sourceShader == "GLASS")
+								{
+									material2.ShaderName = sourceShader;
 								}
 								else
 								{
-									for (int num17 = 0; num17 < 7; num17++)
+									material2.ShaderName = "HAIR";
+								}
+								for (int num17 = 0; num17 < 7; num17++)
+								{
+									if (material.MaterialTextures[num17].TextureId != 212676728 && material.MaterialTextures[num17].TextureId != 1509989155)
 									{
-										if (material.MaterialTextures[num17].TextureId != 212676728 && material.MaterialTextures[num17].TextureId != 1509989155)
+										material2.MaterialTextures[num17] = material.MaterialTextures[num17];
+										try
 										{
-											material2.MaterialTextures[num17] = material.MaterialTextures[num17];
-											try
-											{
-												material2.MaterialTextures[num17].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[num17].TextureId).Name).Id;
-											}
-											catch
-											{
-											}
+											material2.MaterialTextures[num17].TextureId = textureDatabase2.GetTextureInfo(textureDatabase3.GetTextureInfo(material2.MaterialTextures[num17].TextureId).Name).Id;
+										}
+										catch
+										{
 										}
 									}
-									material2.ShaderName = "ITEM";
 								}
 								object2.Materials[num15] = material2;
 							}
@@ -4796,6 +4730,26 @@ internal class Program
 							}
 						}
 						objectDatabase3.ObjectSets.Add(objectSetInfo);
+						// PS4 textures use BC7, which the legacy OpenGL renderer of Arcade Future Tone cannot sample: re-encode as DXT5.
+						for (int bc7Index = 0; bc7Index < textureSet.Textures.Count; bc7Index++)
+						{
+							var bc7Source = textureSet.Textures[bc7Index];
+							if (bc7Source.Format != TextureFormat.BC7)
+							{
+								continue;
+							}
+							if (bc7Source.UsesArraySize)
+							{
+								Console.WriteLine($"[TEXTURE_CONVERSION] !!! {bc7Source.Name}: BC7 cube/array textures are not supported, left untouched.");
+								continue;
+							}
+							using Bitmap bc7Bitmap = TextureDecoder.DecodeToBitmap(bc7Source);
+							var bc7Converted = TextureEncoder.EncodeFromBitmap(bc7Bitmap, TextureFormat.DXT5, bc7Source.UsesMipMaps);
+							bc7Converted.Id = bc7Source.Id;
+							bc7Converted.Name = bc7Source.Name;
+							textureSet.Textures[bc7Index] = bc7Converted;
+							Console.WriteLine($"[TEXTURE_CONVERSION] --> {bc7Source.Name}: BC7 -> DXT5");
+						}
 						objectSet.Format = BinaryFormat.DT;
 						textureSet.Format = BinaryFormat.DT;
 						using (FarcArchive farcArchive6 = new FarcArchive())
@@ -4808,15 +4762,15 @@ internal class Program
 							}
 							else
 							{
-								farcArchive6.Add(objsetName.ToLower() + "_x_obj.bin", objectSet);
-								farcArchive6.Add(objsetName.ToLower() + "_x_tex.bin", textureSet);
-								farcArchive6.Save(Path.Combine(args[2], "rom", "objset", objsetName.ToLower() + "_x.farc"));
+								farcArchive6.Add(objsetName.ToLower() + "_obj.bin", objectSet);
+								farcArchive6.Add(objsetName.ToLower() + "_tex.bin", textureSet);
+								farcArchive6.Save(Path.Combine(args[2], "rom", "objset", objsetName.ToLower() + ".farc"));
 							}
 						}
 						num11++;
 					}
-					objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mod_obj_db.bin"));
-					textureDatabase2.Save(Path.Combine(args[2], "rom", "objset", "mod_tex_db.bin"));
+					objectDatabase3.Save(Path.Combine(args[2], "rom", "objset", "mdata_obj_db.bin"));
+					textureDatabase2.Save(Path.Combine(args[2], "rom", "objset", "mdata_tex_db.bin"));
                     if (!args.Contains("--target-items", StringComparer.OrdinalIgnoreCase) &&
                         !args.Contains("--target-id", StringComparer.OrdinalIgnoreCase) &&
                         !args.Contains("--target-cos-id", StringComparer.OrdinalIgnoreCase))
@@ -4826,9 +4780,8 @@ internal class Program
                             DefaultMikuHeadphones.Write(args[2]);
                         HeadAdornmentTransfer.Write(args[2]);
                         HeadSlotAccessoryOwnership.Write(args[2]);
-                        NativeHairReplaceWriter.Write(args[2], archive2, objectDatabase2, sourceModuleIds.Values);
                     }
-					if (!args.Contains("--no-motion"))
+					if (!skipMotion)
 					{
 					for (int num19 = 0; num19 < 10; num19++)
 					{
@@ -4838,11 +4791,11 @@ internal class Program
 						string charName = characterType.ToString();
 						Skeleton mmCharSkel = boneData.Skeletons.First((Skeleton x) => x.Name == charName);
 						Skeleton xCharSkel = boneData2.Skeletons.First((Skeleton x) => x.Name == charName);
-						MotionSetInfo motionSetInfo = mmMotionData.GetMotionSetInfo(charName);
-						MotionSet motionSet = archive2.Open<FarcArchive>("rom/rob/mot_" + charName + ".farc").Open("mot_" + charName + ".bin", delegate(Stream source14)
+						MotionSetInfo motionSetInfo = mmMotionData!.GetMotionSetInfo(charName);
+						MotionSet motionSet = BinaryFile.Load<FarcArchive>(Path.Combine(args[1], "rom", "rob", "mot_" + charName + ".farc")).Open("mot_" + charName + ".bin", delegate(Stream source14)
 						{
 							MotionSet motionSet2 = new MotionSet();
-							motionSet2.Load(source14, mmCharSkel, mmMotionData);
+							motionSet2.Load(source14, mmCharSkel, mmMotionData!);
 							return motionSet2;
 						});
 						string fileName3 = "mot_" + charName.ToLower() + ".farc";
@@ -4870,7 +4823,7 @@ internal class Program
 						}
 						using FarcArchive farcArchive8 = new FarcArchive();
 						MemoryStream memoryStream6 = new MemoryStream();
-						motionSet.Save(memoryStream6, mmCharSkel, mmMotionData, leaveOpen: true);
+						motionSet.Save(memoryStream6, mmCharSkel, mmMotionData!, leaveOpen: true);
 						farcArchive8.Add("mot_" + charName + ".bin", memoryStream6, leaveOpen: false);
 						farcArchive8.Save(Path.Combine(args[2], "rom", "rob", "mot_" + charName + ".farc"));
 					}
@@ -4893,27 +4846,11 @@ internal class Program
 						osageSettingWriter.Write("cat", x.Category);
 						osageSettingWriter.Write("name", x.Name.ToUpper());
 					});
-					osageSettingWriter.Save(Path.Combine(args[2], "rom", "skin_param", "mod_osage_setting.txt"));
+					osageSettingWriter.Save(Path.Combine(args[2], "rom", "skin_param", "mdata_osage_setting.txt"));
 					}
 					// CorrectedSkinParamCatalog is deliberately excluded from this prototype.
 				}
 				streamWriter2.Close();
-                XOriginalHairstyles.Write(args[2],args[1]);
-                SecondaryAccessoryCompatibility.Write(args[2],args[1]);
-                NativeAccessoryReplaceWriter.Write(args[2],args[1]);
-                XExclusiveAccessories.Write(args[2],args[1]);
-				ClosedEyeRestorer.Write(args[2], args[1]);
-                PspSurpriseSmileReplacer.Write(args[2], args[1]);
-                int recommendations = RecommendedModulesWriter.Write(args[2], modules.Select(module =>
-					new RecommendedBinding(sourceModuleIds.GetValueOrDefault(module.ModuleID, module.ModuleID), (int)module.Character, module.CosID)));
-				Console.WriteLine($"[RECOMMENDED] Integrated {recommendations} allocated costume recommendations.");
-                if (modules.Any(module => module.Character == CharacterType.MIK))
-                {
-                    CurrentPvFacialPatches.Write(args[2]);
-                    StardusterMouthPatch.Write(args[2], archive2);
-                }
-                if (!args.Contains("--no-motion"))
-                    FreelyTomorrowClKaoPatch.Write(args[2], archive2);
                 HairRootCompensation.Write(args[2]);
                 OsageCategoryPropagation.Write(args[2]);
                 OsageModuleCoverage.Write(args[2]);
