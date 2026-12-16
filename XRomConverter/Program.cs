@@ -4690,17 +4690,23 @@ internal class Program
 								string sourceShader = material.ShaderName ?? "";
 								string matName = (material.Name ?? "").ToLowerInvariant();
 								string objNameLower = (object2.Name ?? "").ToLowerInvariant();
-								bool isEyeOrGlass = sourceShader == "EYE" || sourceShader == "GLASS" || matName.Contains("eye") || matName.Contains("hitomi") || matName.Contains("glass") || matName.Contains("lens") || matName.Contains("megane");
-								bool isGloveCloth = matName.Contains("glove") || matName.Contains("tebukuro") || matName.Contains("mitt") || matName.Contains("cuff");
 								bool isHairMesh = objNameLower.Contains("_atam_") || objNameLower.Contains("_hair_") || matName.Contains("hair") || matName.Contains("kami") || matName.Contains("atam");
-								bool isFaceMesh = objNameLower.Contains("_kao_") || matName.Contains("kao") || matName.Contains("face") || matName.Contains("mayu") || matName.Contains("matsuge") || matName.Contains("kuchi");
-								bool isBodyPart = !isGloveCloth && (objNameLower.Contains("_te_") || objNameLower.EndsWith("_te") || matName.Contains("skin") || matName.Contains("hada") || matName.Contains("body") || matName.Contains("hand") || matName.Contains("arm") || matName.Contains("leg") || matName.Contains("foot") || matName.Contains("neck") || matName.Contains("mune") || matName.Contains("ude") || matName.Contains("asi") || matName.Contains("ashi") || matName.Contains("kubi") || matName.Contains("hara") || matName.Contains("koshi") || matName.Contains("momo") || matName.Contains("sune") || matName.Contains("yubi") || matName == "te");
-								float specIntensity = material.Specular.X + material.Specular.Y + material.Specular.Z;
-								bool isGlossyOrReflective = material.Shininess >= 30f || specIntensity >= 1.2f || matName.Contains("metal") || matName.Contains("enamel") || matName.Contains("vinyl") || matName.Contains("leather") || matName.Contains("gloss") || matName.Contains("gem") || matName.Contains("jewel");
-								if (isFaceMesh) material2.ShaderName = "HAIR";
-								else if (isGloveCloth) material2.ShaderName = "CLOTH";
-								else if (isHairMesh || isBodyPart || isGlossyOrReflective) material2.ShaderName = "HAIR";
-								else material2.ShaderName = "CLOTH";
+								bool isGloveCloth = matName.Contains("glove") || matName.Contains("tebukuro") || matName.Contains("mitt") || matName.Contains("cuff");
+								float origSpec = material.Specular.X + material.Specular.Y + material.Specular.Z;
+								bool isGlossyCloth = !isGloveCloth && (material.Shininess >= 35f || origSpec >= 1.35f || matName.Contains("metal") || matName.Contains("enamel") || matName.Contains("vinyl") || matName.Contains("leather") || matName.Contains("gloss") || matName.Contains("gem") || matName.Contains("jewel"));
+								// Todo o modelo usa HAIR (shader MFMK rico com IBL + Curva Toon), diferenciando brilho vs fosco pelo Specular:
+								material2.ShaderName = "HAIR";
+								if (isHairMesh || isGlossyCloth)
+								{
+									material2.Specular = new Vector4(0.85f, 0.85f, 0.85f, 1.0f);
+									material2.Shininess = Math.Max(material.Shininess, 40f);
+								}
+								else
+								{
+									// Roupas de algodao, luvas, bracos (Green Tanuki), pernas, maos e rosto usam o modo Corpo/Tecido (Specular.X = 0, W = 1)
+									material2.Specular = new Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+									material2.Shininess = 15f;
+								}
 								for (int num17 = 0; num17 < 7; num17++)
 								{
 									if (material.MaterialTextures[num17].TextureId != 212676728 && material.MaterialTextures[num17].TextureId != 1509989155)
