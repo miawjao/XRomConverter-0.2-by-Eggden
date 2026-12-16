@@ -179,6 +179,92 @@ internal class Program
 	// Set to true only if the game does not bind slot 1 for hair/cloth unless the Color L1 flag is present.
 	private const bool Ps4AddColorL1Flag = false;
 
+	private const float Ps4GlossyMaskAlpha = 0.45f;
+
+	private static uint ResolveDestinationTextureId(uint sourceId, TextureDatabase sourceDatabase, TextureDatabase destinationDatabase)
+	{
+		try
+		{
+			TextureInfo? sourceInfo = sourceDatabase.GetTextureInfo(sourceId);
+			if (sourceInfo != null)
+			{
+				TextureInfo? destinationInfo = destinationDatabase.GetTextureInfo(sourceInfo.Name);
+				if (destinationInfo != null)
+				{
+					return destinationInfo.Id;
+				}
+			}
+		}
+		catch
+		{
+		}
+		return sourceId;
+	}
+
+	private static uint FindPs4MaskTextureId(Material source, TextureDatabase sourceDatabase, TextureDatabase destinationDatabase)
+	{
+		foreach (MikuMikuLibrary.Materials.MaterialTexture slot in source.MaterialTextures)
+		{
+			if (slot != null
+				&& slot.Type == MikuMikuLibrary.Materials.MaterialTextureType.Height
+				&& slot.TextureId != 0xFFFFFFFFu
+				&& slot.TextureId != 212676728u
+				&& slot.TextureId != 1509989155u)
+			{
+				return ResolveDestinationTextureId(slot.TextureId, sourceDatabase, destinationDatabase);
+			}
+		}
+		return 0xFFFFFFFFu;
+	}
+
+	private static int FindTextureIndex(TextureSet textureSet, uint textureId)
+	{
+		for (int i = 0; i < textureSet.Textures.Count; i++)
+		{
+			if (textureSet.Textures[i].Id == textureId)
+			{
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	private static float GetPs4MaskAlphaMean(TextureSet textureSet, uint textureId)
+	{
+		int index = FindTextureIndex(textureSet, textureId);
+		if (index < 0)
+		{
+			return -1f;
+		}
+		var texture = textureSet.Textures[index];
+		if (texture.UsesArraySize)
+		{
+			return -1f;
+		}
+		try
+		{
+			using Bitmap bitmap = TextureDecoder.DecodeToBitmap(texture);
+			int stepX = Math.Max(1, bitmap.Width / 64);
+			int stepY = Math.Max(1, bitmap.Height / 64);
+			long sum = 0;
+			long count = 0;
+			for (int y = 0; y < bitmap.Height; y += stepY)
+			{
+				for (int x = 0; x < bitmap.Width; x += stepX)
+				{
+					sum += bitmap.GetPixel(x, y).A;
+					count++;
+				}
+			}
+			return count == 0 ? -1f : sum / (255f * count);
+		}
+		catch (Exception ex)
+		{
+			Console.WriteLine($"[MASK_ALPHA] !!! {texture.Name}: {ex.Message}");
+			return -1f;
+		}
+	}
+
 	private static MikuMikuLibrary.Materials.MaterialTexture CloneMaterialTexture(MikuMikuLibrary.Materials.MaterialTexture source)
 	{
 		return new MikuMikuLibrary.Materials.MaterialTexture
@@ -231,8 +317,8 @@ internal class Program
 					break;
 			}
 		}
-		// Only the PS4 layout has a Translucency (toon curve) texture. Anything else is left untouched.
-		if (curve == null)
+		// Remanejar mesmo sem curva toon (torsos e antebracos) para tirar Normal do slot 1 e descartar mapa PBR colorido
+		if (color == null && normal == null && mask == null && curve == null)
 		{
 			return;
 		}
@@ -245,11 +331,14 @@ internal class Program
 		{
 			remapped[0] = color;
 		}
-		if (Ps4CurveUsesColorType)
+		if (curve != null)
 		{
-			curve.Type = MikuMikuLibrary.Materials.MaterialTextureType.Color;
+			if (Ps4CurveUsesColorType)
+			{
+				curve.Type = MikuMikuLibrary.Materials.MaterialTextureType.Color;
+			}
+			remapped[1] = curve;
 		}
-		remapped[1] = curve;
 		if (normal != null)
 		{
 			remapped[2] = normal;
@@ -4682,28 +4771,37 @@ internal class Program
 								material2.ShaderFlags = material.ShaderFlags;
 								material2.BlendFlags = material.BlendFlags;
 								material2.Flags = material.Flags;
-								material2.Diffuse = material.Diffuse;
-								material2.Specular = material.Specular;
-								material2.Ambient = material.Ambient;
-								material2.Emission = material.Emission;
-								material2.Shininess = material.Shininess;
 								string sourceShader = material.ShaderName ?? "";
 								string matName = (material.Name ?? "").ToLowerInvariant();
 								string objNameLower = (object2.Name ?? "").ToLowerInvariant();
-								bool isHairMesh = objNameLower.Contains("_atam_") || objNameLower.Contains("_hair_") || matName.Contains("hair") || matName.Contains("kami") || matName.Contains("atam");
 								bool isGloveCloth = matName.Contains("glove") || matName.Contains("tebukuro") || matName.Contains("mitt") || matName.Contains("cuff");
-								float origSpec = material.Specular.X + material.Specular.Y + material.Specular.Z;
-								bool isGlossyCloth = !isGloveCloth && (material.Shininess >= 35f || origSpec >= 1.35f || matName.Contains("metal") || matName.Contains("enamel") || matName.Contains("vinyl") || matName.Contains("leather") || matName.Contains("gloss") || matName.Contains("gem") || matName.Contains("jewel"));
-								// Todo o modelo usa HAIR (shader MFMK rico com IBL + Curva Toon), diferenciando brilho vs fosco pelo Specular:
+								string diffTexName = "";
+								try { if (material.MaterialTextures[0].TextureId != 0 && material.MaterialTextures[0].TextureId != 0xFFFFFFFFu) diffTexName = textureDatabase3.GetTextureInfo(material.MaterialTextures[0].TextureId).Name.ToLowerInvariant(); } catch { }
+								bool isSkinTex = diffTexName.Contains("skin") || diffTexName.Contains("skn") || diffTexName.Contains("hada") || diffTexName.Contains("body") || diffTexName.Contains("hand") || diffTexName.Contains("face") || diffTexName.Contains("kao") || diffTexName.Contains("ude") || diffTexName.Contains("ashi");
+								bool isSkinCode = !isGloveCloth && (isSkinTex || matName.StartsWith("sx002") || objNameLower.Contains("_kao_") || objNameLower.Contains("_te_") || objNameLower.EndsWith("_te") || matName.Contains("body") || matName.Contains("hand") || matName.Contains("skin") || matName.Contains("skn") || matName.Contains("hada") || matName.Contains("kao") || matName.Contains("face") || matName.Contains("mayu") || matName.Contains("matsuge") || matName.Contains("kuchi") || matName.Contains("arm") || matName.Contains("leg") || matName.Contains("foot") || matName.Contains("neck") || matName.Contains("mune") || matName.Contains("ude") || matName.Contains("asi") || matName.Contains("ashi") || matName.Contains("kubi") || matName.Contains("hara") || matName.Contains("koshi") || matName.Contains("momo") || matName.Contains("sune") || matName.Contains("yubi") || matName.Contains("flesh") || matName.Contains("nail") || matName.Contains("finger") || matName.Contains("thigh") || matName.Contains("chest") || matName.Contains("shoulder") || matName.Contains("wrist") || matName.Contains("ankle") || matName == "te");
+								material2.Diffuse = material.Diffuse;
+								material2.Specular = material.Specular;
+								material2.Ambient = material.Ambient;
+								material2.Emission = isSkinCode ? material.Emission : ((matName.Contains("glow") || matName.Contains("neon") || matName.Contains("light") || matName.Contains("emissive")) ? material.Emission : Vector4.Zero);
+								material2.Shininess = material.Shininess;
+								bool isHairMesh = objNameLower.Contains("_atam_") || objNameLower.Contains("_hair_") || matName.Contains("hair") || matName.Contains("kami") || matName.Contains("atam");
+								uint ps4MaskId = FindPs4MaskTextureId(material, textureDatabase3, textureDatabase2);
+								float ps4MaskAlpha = ps4MaskId != 0xFFFFFFFFu ? GetPs4MaskAlphaMean(textureSet, ps4MaskId) : -1f;
+								bool isGlossyCloth = !isSkinCode && !isGloveCloth && (ps4MaskAlpha >= Ps4GlossyMaskAlpha || material.Shininess >= 60f || matName.Contains("metal") || matName.Contains("enamel") || matName.Contains("vinyl") || matName.Contains("leather") || matName.Contains("gloss") || matName.Contains("gem") || matName.Contains("jewel"));
 								material2.ShaderName = "HAIR";
-								if (isHairMesh || isGlossyCloth)
+								if (isSkinCode)
+								{
+									// Ativa o modo Corpo/Pele fosco no shader MFMK (Specular.X = 0, W = 1) para tirar o brilho de plastico dos ombros, tronco e pernas
+									material2.Specular = new Vector4(0.0f, 0.0f, 0.0f, 1.0f);
+									material2.Shininess = 15f;
+								}
+								else if (isHairMesh || isGlossyCloth)
 								{
 									material2.Specular = new Vector4(0.85f, 0.85f, 0.85f, 1.0f);
 									material2.Shininess = Math.Max(material.Shininess, 40f);
 								}
 								else
 								{
-									// Roupas de algodao, luvas, bracos (Green Tanuki), pernas, maos e rosto usam o modo Corpo/Tecido (Specular.X = 0, W = 1)
 									material2.Specular = new Vector4(0.0f, 0.0f, 0.0f, 1.0f);
 									material2.Shininess = 15f;
 								}
