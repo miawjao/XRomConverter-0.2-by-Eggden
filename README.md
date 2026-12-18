@@ -2,7 +2,7 @@
 
 It was going to be a personal modification/project, but surely someone else would be happy to have this too.
 
-#Credts
+# Credts
 
 EggdenBarbalho, thanks for fixing some issues that were present in the original build.
 MFMK (alpha) by Skyth, KeiKei, jinsoul
