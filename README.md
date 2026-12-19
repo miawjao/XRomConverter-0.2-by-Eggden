@@ -1,7 +1,3 @@
-# a completely out of context warning
-I decided to rename the "MFMK" folder to "MX11" because I wanted to test whether the mod would load without needing the mfmk.dva plugin; I then noticed that my rules in shader.farc seemed more effective than before. I don’t know, perhaps it’s of interest to someone who wants the modules menu to work correctly.
-<img width="1366" height="768" alt="image" src="https://github.com/user-attachments/assets/95d68d08-5e8b-4633-b3e6-6d6f5fd65afc" />
-
 
 # XPS4Rom Converter to PDAFT
 
